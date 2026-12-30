@@ -1,0 +1,365 @@
+---
+title: "Effects of HIV Treatment on CD4 Cell Counts: The Role of Disease Stage and Prior Therapy History"
+author: "Jordan Liu and Dung Pham (DP)"
+format: pdf
+editor: source
+---
+
+```{r, echo=F, message=F, warning=F}
+library(tidyverse)
+library(gt)
+library(gtsummary) # for creating nice tables
+# load additional libraries and data here 
+```
+
+# Introduction
+
+Effective HIV treatment is essential to maintain immune function and slow disease progression. Clinical assessments rely on CD4 cell counts to measure immune system strength, with lower counts indicating more advanced HIV disease. A normal range of cells is 500–1500 per $mm^3$, while HIV patients tend to have 200–500 and a count below 200 signals progression to AIDS. While effective therapies usually increase CD4 cells, questions remain regarding how responses to therapy vary according to baseline disease stage and prior drug exposure. It is also unclear whether treatment provides prolonged clinical benefits for patients with less advanced HIV. Understanding these relationships is important to identify which patients benefit most from specific treatment regimens.
+
+Biologically, patients with higher baseline CD4 counts possess less compromised immune systems, which may reduce the clinical benefit of therapy. Additionally, patients with longer histories of HIV therapy may experience blunted treatment effects due to acquired drug resistance. It is also theorized that there may be no long-term clinical benefit from therapy for patients with less advanced HIV, since they have stronger immune systems.
+
+This analysis draws upon data from a randomized clinical trial of 2,139 adults with HIV. The trial evaluates four treatment arms: Drug A alone, Drug B alone, Drugs A and B combined, and Drugs A and C combined. Baseline CD4 counts in the dataset range from 0 to 1,199 $cells / mm^3$. We used multiple linear regression models to examine changes in CD4 cell counts at both 20 weeks and approximately 96 weeks. Our results suggest that responses to therapy vary significantly according to baseline CD4 count, with more advanced disease stages being associated with higher treatment efficacy. There is insufficient evidence to suggest that prior therapy history changes responses to treatment by itself, but it does alter the relationship between disease stage and treatment effectiveness. Additionally, while variations in treatment responses by baseline CD4 persisted at 96 weeks, we did not find sufficient evidence of prolonged clinical benefits for patients with less advanced HIV disease, except for treatment-naive patients (no prior therapy) on Drugs A and C.
+
+# Data
+
+```{r, echo=F, message=F, warning=F}
+library(tidyverse)
+library(gt)
+library(ggeffects)
+library(GGally)
+library(gtsummary) 
+library(estimatr)
+library(tidyr)
+
+# model 1: test whether response to therapy varies according to the disease stage or extent of therapy
+
+hiv <- read.csv("HIV.treatments.csv", header = T)
+hiv$treat2 <- factor(hiv$treat2, 
+                      levels = c(0, 1, 2, 3), 
+                      labels = c("Drug A", "Drugs A & B", "Drugs A & C", "Drug B"))
+hiv$hist2 <- factor(hiv$hist2,
+                     levels = c(1, 2, 3),
+                     labels = c("No Therapy", "Under 52 weeks", "Over 52 weeks"))
+hiv$race <- factor(hiv$race,
+                   levels = c(0, 1),
+                   labels = c("White", "Non-white"))
+hiv$gender <- factor(hiv$gender,
+                     levels = c(0, 1),
+                     labels = c("Female", "Male"))
+
+hiv$cd4.20_diff <- hiv$cd4.20 - hiv$cd4 # take difference
+
+hiv$cd4_100 <- hiv$cd4 / 100 # scale by 100 cells/mm^3
+
+lm_un = lm(cd4.20_diff ~ treat2*cd4_100*hist2 + age + wt + race + gender, data = hiv)
+
+lm_no_cd4 = lm(cd4.20_diff ~ treat2*hist2 + cd4_100*hist2 + age + wt + race + gender, data = hiv)
+
+lm_no_hist2 = lm(cd4.20_diff ~ treat2*cd4_100 + cd4_100*hist2 + age + wt + race + gender, data = hiv)
+
+lm_no_cd4_hist2 = lm(cd4.20_diff ~ treat2*cd4_100 + cd4_100*hist2 + hist2*treat2 + age + wt + race + gender, data = hiv)
+
+# model 2: test whether prolonged clinical benefit exists for patients with less advanced HIV 
+
+clean_data = hiv |> drop_na(cd4.96) # drop obs with NAs at 96 wks
+clean_data$cd4.96_diff = clean_data$cd4.96 - clean_data$cd4
+
+mod_full = lm(cd4.96_diff ~ treat2*cd4_100*hist2 + age + wt + race + gender, data = clean_data)
+mod_red = lm(cd4.96_diff ~ treat2*hist2 + cd4_100*hist2 + age + wt + race + gender, data = clean_data)
+
+#creating modified dataframe for paired scatterplots
+m_hiv <- subset(hiv, select = c(
+  cd4.20, cd4.20_diff, cd4.96, treat2, cd4, hist2,
+  age, wt, race, gender
+))
+
+```
+
+```{r echo=F}
+#| label: fig-eda
+#| fig.width: 10
+#| fig.height: 10
+#| fig.cap: "These plots show the distribution of key variables and the relationships between relevant variables, like treatment arm, therapy history, and baseline and follow-up CD4 counts."
+
+library(ggplot2)
+library(patchwork)
+
+point_style <- geom_point(alpha = 0.25, color = "steelblue")
+
+# Set common scale for easier comparison
+cd4_xlim <- c(0, 1200)
+cd4_ylim <- c(0, 0.004)
+
+# 1. Density plot for cd4.20_diff filled by missingness of cd4.96
+p_cd4_diff_dist <- ggplot(m_hiv, aes(x = cd4.20_diff, fill = is.na(cd4.96))) + 
+  geom_density(alpha = 0.5, color = "darkblue", na.rm = TRUE) + 
+  coord_cartesian(xlim = cd4_xlim, ylim = cd4_ylim) +
+  scale_fill_manual(
+    values = c("FALSE" = "steelblue", "TRUE" = "coral"),
+    labels = c("FALSE" = "Observed", "TRUE" = "Missing"),
+    name = "96-Wk CD4"
+  ) +
+  labs(title = "20-Wk CD4 Change by 96-Wk Missingness", 
+       x = "CD4 Change (20 Wks - Baseline)", 
+       y = "Density")
+
+# 2. Baseline CD4 density 
+p_cd4_dist <- ggplot(m_hiv, aes(x = cd4)) + 
+  geom_density(fill = "steelblue", alpha = 0.5, color = "darkblue", na.rm = TRUE) + 
+  coord_cartesian(xlim = cd4_xlim, ylim = cd4_ylim) +
+  labs(title = "Baseline CD4 Distribution", x = "Baseline CD4 Count", y = "Density")
+
+# 3. Therapy history bar chart
+p_hist2_dist <- ggplot(m_hiv, aes(x = hist2)) + 
+  geom_bar(fill = "steelblue") + 
+  labs(title = "Therapy History Distribution", x = "HIV Therapy History", y = "Count")
+
+# 4. 96-Week CD4 density (matched scale)
+p_cd4.96_dist <- ggplot(m_hiv, aes(x = cd4.96)) +
+  geom_density(fill = "steelblue", alpha = 0.5, color = "darkblue", na.rm = TRUE) +
+  coord_cartesian(xlim = cd4_xlim, ylim = cd4_ylim) +
+  labs(title = "96-Week CD4 Distribution",
+       x = "CD4 Count at 96 Weeks", y = "Density")
+
+# 5. Boxplot: cd4.20_diff by Drug Treatment
+p_treat2_cd4_diff <- ggplot(m_hiv, aes(x = treat2, y = cd4.20_diff)) + 
+  geom_boxplot(fill = "steelblue", na.rm = TRUE) +
+  labs(title = "20-Wk CD4 Change by Drug Treatment", 
+       x = "Drug Treatment", 
+       y = "CD4 Change (20 Wks - Baseline)")
+
+# 6. Boxplot: cd4.20_diff by Therapy History
+p_hist2_cd4_diff <- ggplot(m_hiv, aes(x = hist2, y = cd4.20_diff)) + 
+  geom_boxplot(fill = "steelblue", na.rm = TRUE) +
+  labs(title = "20-Wk CD4 Change by Therapy History", 
+       x = "HIV Therapy History", 
+       y = "CD4 Change (20 Wks - Baseline)")
+
+# 7. Boxplot: Baseline CD4 by Drug Treatment
+p_treat2_cd4 <- ggplot(m_hiv, aes(x = treat2, y = cd4)) + 
+  geom_boxplot(fill = "steelblue") +
+  labs(title = "Baseline CD4 by Drug Treatment", x = "Drug Treatment", y = "Baseline CD4 Count")
+
+# 8. Boxplot: Baseline CD4 by Therapy History
+p_hist2_cd4 <- ggplot(m_hiv, aes(x = hist2, y = cd4)) + 
+  geom_boxplot(fill = "steelblue") +
+  labs(title = "Baseline CD4 by Therapy History", x = "HIV Therapy History", y = "Baseline CD4 Count")
+
+# 9. Scatterplot: 20-Week vs Baseline CD4
+p_cd4_cd4.20 <- ggplot(m_hiv, aes(x = cd4, y = cd4.20)) + 
+  point_style + 
+  labs(title = "20-Week vs Baseline CD4", x = "Baseline CD4 Count", y = "CD4 Count at 20 Weeks")
+
+# Combine into 3x3 grid
+grid_plot <- (p_cd4_diff_dist + p_cd4_dist + p_hist2_dist) /
+  (p_cd4.96_dist + p_treat2_cd4_diff + p_hist2_cd4_diff) /
+  (p_treat2_cd4 + p_hist2_cd4 + p_cd4_cd4.20)
+
+# Make styling consistent
+grid_plot & theme_minimal() & theme(
+  plot.title = element_text(face = "bold", size = 10),
+  axis.text.x = element_text(angle = 45, hjust = 1, size = 7),
+  axis.text.y = element_text(size = 7),
+  axis.title = element_text(size = 8),
+  legend.position = "bottom",
+  legend.title = element_text(size = 8),
+  legend.text = element_text(size = 7)
+)
+```
+
+The dataset contains 2,139 observations across 28 variables. Each observation represents a patient participating in the randomized clinical trial. The full dataset encompasses demographic characteristics, such as age, weight, race, and gender, alongside clinical indicators, like hemophilia status, homosexual activity, intravenous drug use, Karnofsky performance score, baseline symptoms, and prior HIV treatment exposure. It also tracks treatment assignment, treatment discontinuation, CD4 and CD8 cell counts, and follow-up information. Our analysis focuses on nine variables: baseline CD4 count, follow-up CD4 counts at 20 and 96 weeks, assigned treatment regimen, prior therapy history, age, weight, race, and gender. Treatment consists of four trial arms, and prior therapy history is categorized into no therapy, more than one week and under 52 weeks of therapy, or over 52 weeks. The remaining clinical variables were reviewed but excluded from the final regression models.
+
+As shown by Figure 1, baseline and follow-up CD4 distributions are right-skewed, with a number of high cell counts. Baseline CD4 counts are well-balanced across treatment groups, suggesting successful randomization. Patients with no prior therapy generally held higher baseline counts than those with previous treatment. Moreover, the scatterplot shows a strong, positive relationship between baseline and 20-week CD4 counts, so we utilize the 20-week difference as the response variable and include baseline CD4 as a predictor in the model. The mean CD4 count increased from 350.5 $cells/mm^3$ at baseline to 371.3 $cells/mm^3$ at 20 weeks, an average change of +20.81. The largest improvement occurred among patients on Drugs A and B, who saw an average increase of +54.45 $cells/mm^3$. At 96 weeks, the average CD4 change among patients with available measurements was -26.42 $cells/mm^3$. This suggests a overall decline in immune system strength and patient health in the long term. These findings highlight the need to analyze how treatment regimens interact with baseline CD4 levels and therapy history over time.
+
+While most variables have complete observations, the 96-week CD4 measurements contain substantial missingness, with 797 missing observations (37.26%). From the density plot of the 20-week CD4 change filled by 96-week missingness, we can see that missingness appears to be associated with lower 20-week CD4 change rather than being completely random. Patients might have dropped out of the trial if their assigned treatment was not helping or if they died. Due to survivorship bias, the 96-week model would overestimate the clinical benefit. We retained all 2,139 observations for the 20-week model and the 1,342 complete observations for the 96-week model. It is acknowledged that systematic missingness may introduce selection bias in the long-term estimates. Beyond missingness, other limitations of the dataset include the lack of detailed information about medication adherence or drug resistance, both of which may influence treatment effectiveness. While CD4 count is a standard proxy for immune system function, it does not fully capture clinical outcomes such as disease progression or survival. Finally, observations may not be independent if patients share a relationship, family, or clinic, causing our models to underestimate standard errors.
+
+# Methods
+
+Our first full model is a multiple linear regression of the 20-week change in CD4 $cells/mm^3$ on the drug treatment arm, HIV therapy history stratification, baseline CD4 count, age, weight, race, and gender. The 20-week change represents the response to therapy, as CD4 cells indicate how well the immune system is functioning. The two-way interactions between drug treatment and baseline CD4 and between drug treatment and therapy history are variables of interest, because we want to investigate whether responses to HIV therapy vary according to disease stage and prior drug exposure. Therefore, we conduct partial F-tests with reduced models that omit an interaction. The full model also includes three-way interactions between drug treatment, therapy history, and baseline CD4. This accounts for the possibility that the clinical benefit for patients with less advanced HIV may vary according to prior therapy history, perhaps due to stronger immune systems acquiring greater drug resistance.
+
+To determine whether there exists a prolonged clinical benefit for patients with less advanced HIV, we created a second full model with the same covariates. The response variable is the 96-week change, that is, the difference between a patient’s CD4 count observed in the 91-101 week window and the baseline CD4 count. The reduced model for the partial F-test omits the interaction between drug treatment and baseline CD4. A p-value lower than .05 would indicate that the long-term effect of therapy varies according to disease stage. Then, we evaluate the estimated marginal means for each combination of treatment arm and therapy history at 400 baseline CD4 $cells/mm^3$, a value representative of patients with less advanced HIV. If CD4 cells increased by a significant amount across 96 weeks, then that would clearly constitute a prolonged clinical benefit. Clinically speaking, keeping the CD4 count constant would also be considered a medical success, given that CD4 cells naturally decline with untreated HIV. However, since it is methodologically improper to prove a null hypothesis based on a lack of statistical evidence refuting it, this analysis strictly defines a measurable clinical benefit as a significant positive change.
+
+Our model includes the baseline CD4 count as a measure for the disease stage, with a lower CD4 count indicating more advanced HIV. Karnofsky score and the binary symptomatic indicator were not included, since they are less precise measures for the disease stage and are collinear with baseline CD4. Likewise, the specific treatment arm has more explanatory power than a binary treatment indicator, since certain combinations of drugs like Drugs A and B are likely more effective than monotherapies or a combination of Drugs A and C. HIV therapy history stratification also has more explanatory power than a binary therapy history indicator. Age, weight, race, and gender are also included to increase the power of the model. For example, older or heavier patients may experience worse health outcomes, and women or minorities may receive lower quality healthcare. These variables are not confounders due to random assignment of treatment groups, so they are not strictly necessary but are nevertheless useful for model power.
+
+Our approach measures the extent of prior HIV drug use through time. An alternative approach might consider whether prior therapy included only Drug A or a combined regimen. Nonetheless, we chose to model HIV therapy history stratification and did not account for prior regimen types, because random assignment of treatment groups should ensure no confounding. Alternative variables to measure therapy history would be collinear with our chosen covariate. The four binary indicator variables for prior Drug A use, Drug A use in the 30 days prior to the study, prior HIV therapy history, and prior HIV therapy other than Drug A were considered to have less explanatory power. The number of days of previously received HIV therapy possesses more explanatory power but is less interpretable. Also, it is unlikely that the relationship between health outcomes and days of therapy is perfectly linear, so a few outliers with very long histories of prior therapy and modest health improvements may skew the regression line downwards and make long-term therapy seem less helpful. Hence, it is more reliable to stratify therapy history into three clinically meaningful buckets: “no HIV therapy”, “over 1 week and under 52 weeks”, and “over 52 weeks”.
+
+We utilized the difference between follow-up and baseline CD4 counts as the response variable because the raw follow-up count is highly correlated with baseline CD4. With this transformation, the coefficient on baseline CD4 measures how a less advanced disease stage alters the expected treatment response, rather than how well baseline health predicts future health. Additionally, we rescaled the baseline CD4 predictor by a factor of 100. This multiplies by 100 every coefficient on a term that includes baseline CD4 and makes our results more interpretable. It is more clinically meaningful to evaluate how responses to therapy change for every additional 100 CD4 $cells/mm^3$ instead of every additional $cell/mm^3$. This changes only the values of some coefficients, not the standard errors, p-values, or F-statistics.
+
+Since we chose the 20-week change and 96-week change in CD4 cells as the response variables, we did not employ the alternative response variable, which is the number of days until the first unfavourable event. We also judged that baseline, 20-week and 96-week CD8 cell counts were unnecessary to include alongside CD4 counts.
+
+While performing model diagnostics, we found that the residuals were not perfectly Gaussian. Nonetheless, non-normality is not concerning, because the high sample size should make the sampling distribution approximately normal. There were a number of outliers, but no points were influential. The residuals appeared reasonably homoskedastic. Yet, the relationships between variables may not be perfectly linear, as CD4 cell counts are bounded between zero and around 1500 $cells/mm^3$. Moreover, patients who share a relationship, family, or clinic may have similar health outcomes for reasons not captured by our variables, so the observations may not be fully independent. Consequently, the model may underestimate the standard errors of the coefficients, making relationships appear stronger than they really are. 
+
+# Results
+
+```{r}
+#| label: tbl-anova-stage
+#| tbl-cap: "The partial F-test results indicate that the interaction between drug treatment and baseline CD4 is significant in both models. The interaction between treatment and therapy history is not significant on its own, but the three-way interaction with baseline health is."
+#| echo: false
+#| message: false
+#| warning: false
+
+library(broom)
+library(knitr)
+library(kableExtra)
+
+# format two-way ANOVA test results
+
+anova_stage = anova(lm_no_cd4, lm_un)
+anova_history = anova(lm_no_hist2, lm_un)
+anova_test_both = anova(lm_no_cd4_hist2, lm_un)
+anova_test3 = anova(mod_red, mod_full)
+
+
+combined_raw <- bind_rows(
+  tidy(anova_stage),        
+  tidy(anova_history),   
+  tidy(anova_test_both),
+  tidy(anova_test3)         
+)
+
+# clean combined dataset
+clean_table_data <- combined_raw |> 
+  # remove 3 baseline rows
+  filter(!is.na(p.value)) |> 
+  # write names for each partial F test
+  mutate(
+    term = c(
+      "Omitted: Treatment x Baseline CD4", 
+      "Omitted: Treatment x Therapy History", 
+      "Omitted: Treatment x Baseline CD4 x History",
+      "Omitted: Treatment x Baseline CD4"
+    ),
+    # write 'p < 0.001' instead of 0.000
+    p.value = ifelse(p.value < 0.001, "< 0.001", formatC(p.value, format = "f", digits = 3))
+  )
+
+# generate pdf table
+kable(
+  clean_table_data,
+  format = "latex", 
+  booktabs = TRUE, 
+  digits = 3, 
+  col.names = c("Term", "Res. DF", "RSS", "DF", "Sum of Sq", "F-Stat", "p-value"),
+  row.names = FALSE
+) |> 
+  kable_styling(latex_options = c("HOLD_position", "scale_down")) |>
+  pack_rows("20-Week Outcome Model", 1, 3, italic = TRUE) |>
+  pack_rows("96-Week Outcome Model", 4, 4, italic = TRUE)
+
+
+```
+
+As detailed in Table 1, partial F-tests revealed that the effect of drug treatment on the 20-week CD4 change varied significantly according to baseline CD4 count, F(9, 2111) = 3.590, p \< .001, but not according to prior therapy history, F(12, 2111) = 1.512, p = .112. The prolonged effect of drug treatment on the 96-week CD4 change also differed according to baseline CD4 count, F(9, 1314) = 3.082, p = .001. While we found that the association between therapy history and treatment is not significant overall, a partial F-test omitting the three-way interaction revealed that this association depends on the patient's baseline CD4 count, F(6, 2111) = 2.493, p = .021. Table 2 details all the coefficients and interaction terms.
+
+Among patients assigned Drug A with no prior therapy history, the 20-week change in CD4 $cells/mm^3$ decreased by 23.649 for each additional 100 baseline CD4 $cells/mm^3$, holding all other predictors constant (95% CI \[-37.152, -10.146\]), p \< .001. Among patients treated with Drugs A and B, the expected 20-week change decreased by an additional 27.650 $cells/mm^3$ for every 100 baseline $cells/mm^3$ (95% CI \[-45.133, -10.167\], p = .002). The reduction in the effect of Drugs A and B among patients with less advanced HIV was mitigated by 47.431 $cells/mm^3$ for every 100 baseline $cells/mm^3$, when patients had between one and 52 weeks of prior therapy compared to no therapy (95% CI \[15.410, 79.453\]), p = .004. No other two-way or three-way interaction terms combining treatment, therapy history, or baseline CD4 were found to be significantly different from the reference baseline, that is, treatment-naive patients on Drug A.
+
+Table 3 shows the results of the 96-week outcome model. Among treatment-naive patients assigned Drug A, the 20-week change in CD4 $cells/mm^3$ decreased by 27.520 for each additional 100 baseline CD4 $cells/mm^3$, holding all other predictors constant (95% CI \[-49.037, -6.003\]), p = .012. The reduction in the clinical benefit of Drugs A and B for patients with less advanced HIV was mitigated by 55.314 $cells/mm^3$ for every 100 baseline $cells/mm^3$³, when patients had between one and 52 weeks of prior therapy compared to no therapy (95% CI \[0.004, 110.624\]), p = .050. No other two-way or three-way interaction terms were found to be significantly different from the reference baseline.
+
+As shown by Table 4, treatment-naive patients on Drugs A and C had an estimated mean increase of 16.986 CD4 $cells/mm^3$ at around 96 weeks, holding all other predictors constant and setting baseline CD4 to 400 $cells/mm^3$ (95% CI \[0.402, 51.888\]), p = .047. Patients with any other combination of therapy history and treatment did not experience a prolonged clinical benefit at 400 baseline $cells/mm^3$.
+
+To answer the research questions succinctly, there is strong evidence that responses to HIV therapy differ based on disease stage. The magnitude of the difference depends on the extent of prior drug exposure, but responses do not vary according to prior exposure alone. Finally, there appears to be no prolonged clinical benefit from therapy for patients with less advanced HIV, except for treatment-naive patients on Drugs A and C.
+
+```{r}
+#| echo: false
+#| results: "asis"
+#| label: tbl-my-table
+#| tbl-cap: "The regression summary table shows that the effect of HIV therapy on the 20-week change in CD4 cells diminishes for patients in earlier disease stages, and the reduction in clinical benefit is greater for patients who take combination therapies. Baseline CD4 count is scaled by 100 cells/mm^3. CI = Confidence Interval."
+#| 
+# use this to code create nice tables of regression output
+# ?tbl_regression for more information
+tbl_regression(lm_un, 
+               intercept = TRUE,
+               label = list(cd4_100 ~ "Baseline CD4",
+                            treat2 ~ "Treatment",
+                            hist2 ~ "Therapy History",
+                            age ~ "Age",
+                            wt ~ "Weight",
+                            race ~ "Race",
+                            gender ~ "Gender"), # replace variable names with actual meaning
+              estimate_fun = ~style_number(.x, digits = 3), # use to adjust number of digits shown
+              pvalue_fun = ~style_pvalue(.x, digits = 3) # use to adjust number of digits shown
+) |>
+  as_kable_extra(booktabs = TRUE, linesep = "") |>
+  kable_styling(
+    latex_options = "HOLD_position",
+    font_size = 9
+  )
+```
+
+```{r}
+#| echo: false
+#| results: "asis"
+#| tbl-cap: "The regression summary table shows that the effect of therapy on the 96-week change in CD4 cells decreases for patients in earlier disease stages, and there is no prolonged clinical benefit for patients with at least 400 baseline CD4 cells/mm^3."
+
+# use this to code create nice tables of regression output
+# ?tbl_regression for more information
+tbl_regression(mod_full, 
+               intercept = TRUE,
+               label = list(cd4_100 ~ "Baseline CD4",
+                            treat2 ~ "Treatment",
+                            hist2 ~ "Therapy History",
+                            age ~ "Age",
+                            wt ~ "Weight",
+                            race ~ "Race",
+                            gender ~ "Gender"), # replace variable names with actual meaning
+              estimate_fun = ~style_number(.x, digits = 3), # use to adjust number of digits shown
+              pvalue_fun = ~style_pvalue(.x, digits = 3) # use to adjust number of digits shown
+) |>
+  as_kable_extra(booktabs = TRUE, linesep = "") |>
+  kable_styling(
+    latex_options = "HOLD_position",
+    font_size = 9
+  )
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+#| tbl-cap: "The estimated marginal means table at 400 baseline CD4 cells/mm^3 reveals that only treatment naive patients assigned Drugs A and C received a prolonged clinical benefit from therapy. Results are averaged over race and gender."
+
+library(emmeans)
+
+# Calculate expected outcomes holding Baseline CD4 at 4 (400 cells/mm3)
+# and crossing Treatment with Therapy History
+predicted_outcomes <- emmeans(mod_full, ~ treat2 * hist2, 
+                              at = list(Baseline_CD4 = 4))
+# convert estimated marginal means table to df
+emm_df <- as.data.frame(summary(predicted_outcomes, infer = TRUE))
+
+# clean df
+clean_df <- emm_df |>
+  mutate(
+    `Estimated Mean` = sprintf("%.3f", emmean),
+    `95% CI` = paste0(sprintf("%.3f", lower.CL), ", ", sprintf("%.3f", upper.CL)),
+    p_val_num = round(p.value, 3),
+    `p-value` = case_when(
+      p_val_num < 0.001 ~ "< 0.001",
+      TRUE ~ sprintf("%.3f", p_val_num)
+    ),
+    `t-statistic` = sprintf("%.3f", t.ratio),
+  ) |>
+  select(
+    `Therapy History` = hist2, 
+    Treatment = treat2, 
+    `Estimated Mean`, 
+    `95% CI`, 
+    `t-statistic`,
+    `p-value`
+  )
+
+kable(clean_df,
+      align = c("l", "l", "c", "c", "c", "c"),
+      col.names = c("Therapy History", "Treatment", "Estimated Mean", "95% CI", "t-statistic", "p-value")) |>
+  kable_styling(latex_options = c("hold_position"), full_width = FALSE)
+
+```
+
+# Conclusion
+
+Our analysis found that the effect of HIV treatment on the change in CD4 cells at both 20 weeks and 96 weeks varies significantly according to baseline CD4 count. Although the interaction between treatment and prior therapy history was not significant on its own, the three-way interaction between treatment, baseline CD4, and therapy history was significant. This suggests that the relationship between treatment response and prior therapy history depends on baseline CD4, but treatment responses do not differ by therapy history independently of disease stage. 
+
+At 96 weeks, patients with a baseline CD4 count of 400 cells/mm³ generally did not demonstrate significant improvements in CD4 counts. The exception was treatment-naive patients receiving Drugs A and C. This result is somewhat surprising, given that Drugs A and B are considered a more effective regimen than Drugs A and C. Perhaps patients with less advanced HIV acquired greater drug resistance to Drugs A and B in the long term, while similar patients developed less acquired resistance from Drugs A and C. Having no prior therapy history probably further reduced the level of drug resistance. Although sustained improvement in CD4 count may be limited to Drugs A and C for treatment-naive patients with less advanced HIV, one may argue that preventing further decline in CD4 count is a clinical benefit in itself. This is a limitation of our analysis, because we do not have data on how much CD4 cells would naturally decline in untreated patients. 
+
+Another limitation is the assumption that observations are independent. Patients may belong in the same family or attend the same clinics, which can create correlations that our models do not account for. Collecting clinic or family information would allow us to account for clustering using methods like cluster-robust standard errors. Furthermore, potential nonlinearity may lead to inaccurate standard errors. This increases the possibility of Type I errors for our conclusions that responses to HIV therapy vary with disease stage and that the magnitude of the variance depends on the disease stage. More flexible regression models could address this issue. Finally, 797 patients have missing 96-week CD4 measurements, likely introducing selection bias into the 96-week analysis. This does not change most of our conclusions about the ineffectiveness of long-term treatment on less advanced HIV. Imputation and sensitivity analyses can help assess the impact of potential non-random missingness. Overall, our findings support differences in treatment response by disease stage and prior therapy history jointly, but conclusions about prolonged clinical benefits remain limited.
+
